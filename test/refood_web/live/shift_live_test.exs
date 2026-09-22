@@ -230,6 +230,16 @@ defmodule RefoodWeb.ShiftLiveTest do
   end
 
   describe "the TV board" do
+    test "shows every family at once, without paging", %{conn: conn} do
+      families = insert_list(45, :family, status: :active, weekdays: @all_weekdays)
+
+      {:ok, lv, _html} = live(conn, ~p"/shift/tv")
+
+      for family <- families do
+        assert lv |> element("#tv-board [data-family-id='#{family.id}']") |> has_element?()
+      end
+    end
+
     test "drops the app chrome", %{conn: conn} do
       {:ok, _lv, html} = live(conn, ~p"/shift/tv")
 

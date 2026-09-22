@@ -22,12 +22,6 @@ defmodule RefoodWeb.ShiftLive do
   alias Refood.Format
   alias RefoodWeb.ShiftLive.LoanedItems
 
-  # Rows and columns that fit on screen are reported by the "TvGridSize" hook
-  # once connected; these are only the pre-connect/no-JS floor, matching the
-  # minimum the hook itself enforces.
-  @tv_min_rows 10
-  @tv_min_columns 2
-  @tv_rotate_interval_ms 10_000
   @tv_tick_interval_ms 60_000
 
   @impl true
@@ -37,10 +31,7 @@ defmodule RefoodWeb.ShiftLive do
     if connected?(socket) do
       Phoenix.PubSub.subscribe(Refood.PubSub, "shift_updates")
 
-      if tv? do
-        schedule_next_tv_page()
-        schedule_next_tick()
-      end
+      if tv?, do: schedule_next_tick()
     end
 
     socket =
@@ -48,12 +39,6 @@ defmodule RefoodWeb.ShiftLive do
         date: nil,
         today: Date.utc_today(),
         families: [],
-        page: 0,
-        total_pages: 1,
-        tv_rows: @tv_min_rows,
-        tv_columns: @tv_min_columns,
-        tv_trim: 0,
-        tv_paused: false,
         selected_family: nil,
         view_to_show: nil
       )
@@ -90,8 +75,7 @@ defmodule RefoodWeb.ShiftLive do
   defp load_families(%{assigns: %{date: date}} = socket, date), do: socket
 
   defp load_families(socket, date) do
-    families = Families.list_families_by_date(date)
-    assign(socket, [date: date] ++ families_page_assigns(families, socket.assigns))
+    assign(socket, date: date, families: Families.list_families_by_date(date))
   end
 
   defp view_assigns(%{"new-absence" => _, "family_id" => family_id}),
@@ -154,26 +138,24 @@ defmodule RefoodWeb.ShiftLive do
         Nenhuma família hoje.
       </div>
 
-      <div :if={@families != []} id="tv-board" phx-hook="TvGridNav" class="flex-1 min-h-0 flex">
+      <%!--
+      Every family on one screen, never paged or scrolled: a board that moves on
+      its own was disliked. The TvBoardFit hook shrinks the grid until it fits.
+      --%>
+      <div
+        :if={@families != []}
+        id="tv-board"
+        phx-hook="TvGridNav"
+        class="flex-1 min-h-0 overflow-hidden"
+      >
         <div
           id="tv-board-grid"
-          phx-hook="TvGridSize"
-          class="flex-1 min-h-0 grid gap-3"
-          style={"grid-template-columns: repeat(auto-fill, minmax(500px, 1fr)); grid-template-rows: repeat(#{@tv_rows}, minmax(min-content, 1fr));"}
+          phx-hook="TvBoardFit"
+          class="grid gap-3"
+          style="grid-template-columns: repeat(auto-fill, minmax(500px, 1fr)); grid-auto-rows: min-content;"
         >
-          <.board_row
-            :for={family <- tv_page_families(@families, @page, @tv_rows, @tv_columns, @tv_trim)}
-            family={family}
-            date={@date}
-          />
+          <.board_row :for={family <- @families} family={family} date={@date} />
         </div>
-      </div>
-
-      <div :if={@total_pages > 1} class="shrink-0 flex justify-center gap-2 pt-3">
-        <div
-          :for={i <- 0..(@total_pages - 1)}
-          class={["w-2.5 h-2.5 rounded-full", if(i == @page, do: "bg-brand", else: "bg-zinc-300")]}
-        />
       </div>
     </div>
     """
@@ -541,31 +523,7 @@ defmodule RefoodWeb.ShiftLive do
   defp query_string([]), do: ""
   defp query_string(query), do: "?" <> Enum.join(query, "&")
 
-  ## Board fitting
-
-  # The pagination window itself (offset and page count) is always based on the
-  # untrimmed page size, so trimming never shifts which families a given page
-  # starts from - only trim (below) shortens how many of them get rendered. If the
-  # window moved with the trim, trimming would shift the next family into view,
-  # which could resolve the overflow that caused the trim, undoing it, re-causing
-  # the overflow, etc. - an endless flicker between two states.
-  defp tv_base_page_size(tv_rows, tv_columns), do: tv_rows * tv_columns
-
-  defp tv_page_families(families, page, tv_rows, tv_columns, tv_trim) do
-    base_size = tv_base_page_size(tv_rows, tv_columns)
-    page_size = max(tv_columns, base_size - tv_trim)
-    Enum.slice(families, page * base_size, page_size)
-  end
-
-  defp tv_total_pages(families, tv_rows, tv_columns),
-    do: max(1, ceil(length(families) / tv_base_page_size(tv_rows, tv_columns)))
-
-  defp families_page_assigns(families, %{tv_rows: tv_rows, tv_columns: tv_columns}) do
-    [families: families, page: 0, total_pages: tv_total_pages(families, tv_rows, tv_columns)]
-  end
-
-  defp schedule_next_tv_page,
-    do: Process.send_after(self(), :next_tv_page, @tv_rotate_interval_ms)
+  ## Timers
 
   defp schedule_next_tick,
     do: Process.send_after(self(), :tick, @tv_tick_interval_ms)
@@ -649,7 +607,7 @@ defmodule RefoodWeb.ShiftLive do
       {:ok, _} ->
         {:noreply,
          socket
-         |> assign([selected_family: nil, view_to_show: nil] ++ reload(socket, date))
+         |> assign([selected_family: nil, view_to_show: nil] ++ reload(date))
          |> put_flash(:info, "Falta registrada!")}
 
       {:error, _changeset} ->
@@ -667,7 +625,7 @@ defmodule RefoodWeb.ShiftLive do
       {:ok, _swap} ->
         {:noreply,
          socket
-         |> assign([view_to_show: nil, selected_family: nil] ++ reload(socket, date))
+         |> assign([view_to_show: nil, selected_family: nil] ++ reload(date))
          |> put_flash(:info, "Troca efetuada!")}
 
       {:error, changeset} ->
@@ -690,34 +648,6 @@ defmodule RefoodWeb.ShiftLive do
      |> push_patch(to: shift_path(live_action, date))}
   end
 
-  @impl true
-  def handle_event(
-        "tv-rows-changed",
-        %{"rows" => rows, "trim" => trim, "columns" => columns},
-        socket
-      ) do
-    tv_rows = rows |> trunc() |> max(@tv_min_rows)
-    tv_columns = columns |> trunc() |> max(1)
-    tv_trim = trim |> trunc() |> max(0)
-
-    total_pages = tv_total_pages(socket.assigns.families, tv_rows, tv_columns)
-
-    assigns = [
-      tv_rows: tv_rows,
-      tv_columns: tv_columns,
-      tv_trim: tv_trim,
-      total_pages: total_pages,
-      page: min(socket.assigns.page, total_pages - 1)
-    ]
-
-    {:noreply, assign(socket, assigns)}
-  end
-
-  @impl true
-  def handle_event("tv-focus", %{"focused" => focused?}, socket) do
-    {:noreply, assign(socket, tv_paused: focused?)}
-  end
-
   defp step_date(socket, days) do
     date = Date.add(socket.assigns.date, days)
     push_patch(socket, to: shift_path(socket.assigns.live_action, date))
@@ -731,34 +661,18 @@ defmodule RefoodWeb.ShiftLive do
 
     {:noreply,
      socket
-     |> assign([selected_family: nil, view_to_show: nil] ++ reload(socket, date))
+     |> assign([selected_family: nil, view_to_show: nil] ++ reload(date))
      |> push_patch(to: shift_path(live_action, date))}
   end
 
   @impl true
   def handle_info({:loaned_item_updated, family_id}, socket) do
-    {:noreply,
-     assign(socket, [selected_family: family_id] ++ reload(socket, socket.assigns.date))}
+    {:noreply, assign(socket, [selected_family: family_id] ++ reload(socket.assigns.date))}
   end
 
   @impl true
   def handle_info({:shift_updated, _event}, socket) do
-    {:noreply, assign(socket, reload(socket, socket.assigns.date))}
-  end
-
-  @impl true
-  def handle_info(:next_tv_page, socket) do
-    schedule_next_tv_page()
-
-    %{page: page, total_pages: total_pages} = socket.assigns
-
-    # Never rotate out from under someone: a board that moves while a modal is
-    # open, or while the remote is walking the grid, is disorienting.
-    if total_pages > 1 && !socket.assigns.tv_paused && is_nil(socket.assigns.view_to_show) do
-      {:noreply, assign(socket, page: rem(page + 1, total_pages))}
-    else
-      {:noreply, socket}
-    end
+    {:noreply, assign(socket, reload(socket.assigns.date))}
   end
 
   @impl true
@@ -775,15 +689,15 @@ defmodule RefoodWeb.ShiftLive do
       # but only follow the clock if it is still showing what "today" meant when
       # it was loaded. Someone who paged to tomorrow with the remote keeps it.
       socket.assigns.date == socket.assigns.today ->
-        {:noreply, assign(socket, [today: today] ++ reload(socket, today, force: true))}
+        {:noreply, assign(socket, [today: today] ++ reload(today, force: true))}
 
       true ->
         {:noreply, assign(socket, today: today)}
     end
   end
 
-  defp reload(socket, date, opts \\ []) do
-    assigns = families_page_assigns(Families.list_families_by_date(date), socket.assigns)
+  defp reload(date, opts \\ []) do
+    assigns = [families: Families.list_families_by_date(date)]
     if opts[:force], do: [date: date] ++ assigns, else: assigns
   end
 

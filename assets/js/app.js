@@ -112,13 +112,6 @@ Hooks.TvGridNav = {
             const i = this.cells().indexOf(event.target.closest("[data-family-id]"))
             if (i >= 0) { this.index = i }
             this.syncTabIndex()
-            this.pushEvent("tv-focus", { focused: true })
-        })
-        this.el.addEventListener("focusout", (event) => {
-            // Moving between cells fires focusout then focusin - only report
-            // leaving when focus actually landed outside the board.
-            if (this.el.contains(event.relatedTarget)) { return }
-            this.pushEvent("tv-focus", { focused: false })
         })
         this.syncTabIndex()
     },
@@ -176,107 +169,43 @@ Hooks.TvGridNav = {
     },
 }
 
-Hooks.TvGridSize = {
-    minRowHeight: 96,
-    rowGap: 12,
-    minRows: 10,
-    // Ceiling on rows / cards trimmed from the page, only in effect for the page of
-    // families currently on screen - a card that doesn't fit shouldn't be silently
-    // clipped off the bottom of the screen. Reset (see fingerprint()) whenever the
-    // rendered set of families changes, so a fix applied for one oversized card
-    // doesn't permanently shrink every other, unrelated page.
-    maxRows: Infinity,
-    cardTrim: 0,
-    lastFingerprint: null,
-    lastPushedRows: undefined,
-    lastPushedTrim: undefined,
-    lastPushedColumns: undefined,
-
+// Shrinks the board until every family fits on one screen - it never pages or
+// scrolls. CSS zoom rather than smaller font sizes: the rows are sized in px,
+// and zooming also shrinks the 500px column minimum, so auto-fill adds columns
+// before the text gets small.
+Hooks.TvBoardFit = {
     mounted() {
-        this.measure = this.measure.bind(this)
-        this.checkOverflow = this.checkOverflow.bind(this)
-        this.lastFingerprint = this.fingerprint()
-        this.measure()
-        this.checkOverflow()
-        window.addEventListener("resize", this.measure)
+        this.fit = this.fit.bind(this)
+        this.observer = new ResizeObserver(this.fit)
+        this.observer.observe(this.el.parentElement)
+        document.fonts?.ready.then(this.fit)
+        this.fit()
     },
 
-    updated() {
-        const fp = this.fingerprint()
-        if (fp !== this.lastFingerprint) {
-            this.lastFingerprint = fp
-            this.maxRows = Infinity
-            this.cardTrim = 0
-        }
-        this.measure()
-        this.checkOverflow()
+    updated() { this.fit() },
+
+    destroyed() { this.observer.disconnect() },
+
+    fits() {
+        const box = this.el.parentElement
+        return box.scrollHeight <= box.clientHeight + 1
     },
 
-    destroyed() {
-        window.removeEventListener("resize", this.measure)
-    },
+    fit() {
+        if (this.el.parentElement.offsetHeight === 0) { return }
 
-    fingerprint() {
-        // Identify the page by its first card only (not the count) - the count
-        // itself shifts as cardTrim is applied/reset, which would otherwise make
-        // every trim adjustment look like a brand new page and reset itself.
-        const first = this.el.querySelector("[data-family-id]")
-        return first ? first.getAttribute("data-family-id") : ""
-    },
+        this.el.style.zoom = 1
+        if (this.fits()) { return }
 
-    // Columns come from `repeat(auto-fill, minmax(...))`, so CSS decides how many
-    // fit and the server is told after the fact. Nothing here hardcodes a count.
-    columns() {
-        const tracks = getComputedStyle(this.el).gridTemplateColumns
-        return tracks === "none" ? 1 : tracks.split(" ").length
-    },
-
-    push() {
-        this.lastPushedRows = this.rows
-        this.lastPushedTrim = this.cardTrim
-        this.lastPushedColumns = this.cols
-        this.pushEvent("tv-rows-changed", { rows: this.rows, trim: this.cardTrim, columns: this.cols })
-    },
-
-    measure() {
-        if (this.el.offsetHeight === 0) {
-            // Not on screen - nothing to measure.
-            return
+        // Largest zoom that still fits. No readability floor on purpose: the
+        // whole day on screen wins over bigger text.
+        let lo = 0.1, hi = 1
+        for (let i = 0; i < 10; i++) {
+            const mid = (lo + hi) / 2
+            this.el.style.zoom = mid
+            if (this.fits()) { lo = mid } else { hi = mid }
         }
-
-        const target = Math.floor((this.el.clientHeight + this.rowGap) / (this.minRowHeight + this.rowGap))
-        this.rows = Math.max(this.minRows, Math.min(target, this.maxRows))
-        this.cols = this.columns()
-
-        if (this.rows !== this.lastPushedRows
-            || this.cardTrim !== this.lastPushedTrim
-            || this.cols !== this.lastPushedColumns) {
-            this.push()
-        }
-    },
-
-    checkOverflow() {
-        if (this.el.offsetHeight === 0 || this.rows === undefined) {
-            return
-        }
-
-        const overflowing = this.el.scrollHeight > this.el.clientHeight + 2
-        if (!overflowing) {
-            return
-        }
-
-        if (this.rows > this.minRows) {
-            this.maxRows = this.rows - 1
-            this.measure()
-            return
-        }
-
-        const columns = this.cols || this.columns()
-        const maxTrim = this.rows * columns - columns
-        if (this.cardTrim < maxTrim) {
-            this.cardTrim += columns
-            this.push()
-        }
+        this.el.style.zoom = lo
     },
 }
 
