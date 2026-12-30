@@ -476,7 +476,7 @@ defmodule RefoodWeb.CoreComponents do
 
   attr :position, :atom,
     default: :top_right,
-    values: [:top_right, :bottom_left_fixed, :below],
+    values: [:top_right, :beside, :bottom_left_fixed, :below],
     doc: "where the panel opens relative to its trigger"
 
   slot :trigger
@@ -487,6 +487,7 @@ defmodule RefoodWeb.CoreComponents do
     attr :patch, :string
     attr :method, :any
     attr :on_click, :any
+    attr :destructive, :boolean, doc: "renders the item in red, e.g. for deletions"
   end
 
   def dropdown(assigns) do
@@ -515,7 +516,10 @@ defmodule RefoodWeb.CoreComponents do
           <.link
             tabindex="-1"
             role="menuitem"
-            class="block truncate px-4 py-2 text-sm text-zinc-700 hover:bg-zinc-100 focus:outline-hidden focus:ring-2 focus:ring-zinc-900 focus:ring-offset-2 focus:ring-offset-zinc-100"
+            class={[
+              "block truncate px-4 py-2 text-sm hover:bg-zinc-100 focus:outline-hidden focus:ring-2 focus:ring-zinc-900 focus:ring-offset-2 focus:ring-offset-zinc-100",
+              if(link[:destructive], do: "text-rose-600 hover:text-rose-800", else: "text-zinc-700")
+            ]}
             phx-remove={hide_dropdown("##{@id}-dropdown")}
             phx-click={Map.get(link, :on_click, nil)}
             patch={Map.get(link, :patch, nil)}
@@ -530,6 +534,10 @@ defmodule RefoodWeb.CoreComponents do
   end
 
   defp dropdown_position_class(:top_right), do: "absolute right-0 origin-top-right"
+
+  # Grows upwards from the trigger, so that it isn't clipped by the table's
+  # scroll container on the last row of a short table.
+  defp dropdown_position_class(:beside), do: "absolute right-full bottom-0 origin-bottom-right"
 
   defp dropdown_position_class(:bottom_left_fixed),
     do: "fixed bottom-4 left-15 origin-bottom-left z-50"
@@ -580,9 +588,18 @@ defmodule RefoodWeb.CoreComponents do
     default: &Function.identity/1,
     doc: "the function for mapping each row before calling the :col and :action slots"
 
+  attr :row_muted, :any,
+    default: nil,
+    doc: "the function telling whether to grey out a row, given the mapped row"
+
+  attr :on_bottom, :any,
+    default: nil,
+    doc: "the event to push when scrolled to the last row, for infinite scrolling a stream"
+
   slot :col, required: true do
     attr :id, :string
     attr :label, :string
+    attr :width, :string, doc: "a width class; `w-full` shrinks the other columns to fit"
     attr :sort, :atom
     attr :on_sort, :any, doc: "the function for handling a phx-click on the table column"
   end
@@ -602,7 +619,10 @@ defmodule RefoodWeb.CoreComponents do
       <table class="w-[40rem] sm:w-full bg-white">
         <thead class="border-y border-zinc-200 text-base text-left text-zinc-500 leading-6">
           <tr>
-            <th :for={col <- @col} class="py-4 pl-4 w-6 font-semibold hover:bg-zinc-50">
+            <th
+              :for={col <- @col}
+              class={["py-4 pl-4 font-semibold hover:bg-zinc-50", col[:width] || "w-6"]}
+            >
               <div
                 class="flex items-center gap-1"
                 phx-click={col[:on_sort] && col[:on_sort].(next_sort(col[:sort]))}
@@ -612,15 +632,22 @@ defmodule RefoodWeb.CoreComponents do
                 <.icon :if={col[:sort] == :desc} name="hero-chevron-down" />
               </div>
             </th>
-            <th class="relative p-0 pb-4"><span class="sr-only">{gettext("Actions")}</span></th>
+            <th :if={@action != []} class="relative p-0 pb-4">
+              <span class="sr-only">{gettext("Actions")}</span>
+            </th>
           </tr>
         </thead>
         <tbody
           id={@id}
           phx-update={match?(%Phoenix.LiveView.LiveStream{}, @rows) && "stream"}
+          phx-viewport-bottom={@on_bottom}
           class="relative divide-y divide-zinc-100 border-t border-zinc-200 text-base leading-6 text-zinc-700"
         >
-          <tr :for={row <- @rows} id={@row_id && @row_id.(row)} class="group hover:bg-zinc-50">
+          <tr
+            :for={row <- @rows}
+            id={@row_id && @row_id.(row)}
+            class={["group hover:bg-zinc-50", muted?(@row_muted, @row_item.(row)) && "text-zinc-400"]}
+          >
             <td
               :for={{col, i} <- Enum.with_index(@col)}
               phx-click={@row_click && @row_click.(row)}
@@ -628,7 +655,10 @@ defmodule RefoodWeb.CoreComponents do
             >
               <div class="block py-4 pr-6">
                 <span class="absolute -inset-y-px right-0 -left-4 group-hover:bg-zinc-50 sm:rounded-l-xl" />
-                <span class={["relative", i == 0 && "text-zinc-900"]}>
+                <span class={[
+                  "relative",
+                  i == 0 && !muted?(@row_muted, @row_item.(row)) && "text-zinc-900"
+                ]}>
                   {render_slot(col, @row_item.(row))}
                 </span>
               </div>
@@ -654,6 +684,9 @@ defmodule RefoodWeb.CoreComponents do
   defp next_sort(nil), do: :asc
   defp next_sort(:asc), do: :desc
   defp next_sort(:desc), do: nil
+
+  defp muted?(nil, _row), do: false
+  defp muted?(row_muted, row), do: row_muted.(row)
 
   @doc ~S"""
   Renders a table search input.

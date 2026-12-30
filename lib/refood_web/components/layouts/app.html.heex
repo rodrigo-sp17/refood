@@ -36,6 +36,16 @@
           </div>
         </.link>
 
+        <.link title="Inventários" navigate={~p"/inventories"}>
+          <div class={
+            nav_item_class(@socket.view in [RefoodWeb.InventoriesLive, RefoodWeb.InventoryLive],
+              compact: true
+            )
+          }>
+            <.icon name="hero-archive-box-solid" class="w-6 h-6" />
+          </div>
+        </.link>
+
         <.link
           :if={@current_user.role == :admin}
           title="Usuários"
@@ -107,6 +117,14 @@
         <.link navigate={~p"/fridges"}>
           <div class={nav_item_class(@socket.view == RefoodWeb.FridgesLive)}>
             <.icon name="hero-beaker-solid" class="w-6 h-6 mx-1" /> Frigoríficos
+          </div>
+        </.link>
+
+        <.link navigate={~p"/inventories"}>
+          <div class={
+            nav_item_class(@socket.view in [RefoodWeb.InventoriesLive, RefoodWeb.InventoryLive])
+          }>
+            <.icon name="hero-archive-box-solid" class="w-6 h-6 mx-1" /> Inventários
           </div>
         </.link>
 

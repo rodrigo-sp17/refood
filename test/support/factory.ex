@@ -14,7 +14,9 @@ defmodule Refood.Factory do
   def product_factory do
     %Refood.Inventory.Product{
       id: Ecto.UUID.generate(),
-      name: sequence(:name, &"SACO PLASTICO #{&1}L")
+      name: sequence(:name, &"ARROZ #{&1}"),
+      packaging: "SACO",
+      weight: "1KG"
     }
   end
 
@@ -28,8 +30,9 @@ defmodule Refood.Factory do
 
   def item_factory do
     %Refood.Inventory.Item{
-      product: insert(:product),
-      storage: insert(:storage),
+      product: build(:product),
+      storage: build(:storage),
+      quantity: 1,
       expires_at: Enum.random([nil, Date.new!(Enum.random(1993..2050), 5, 1)])
     }
   end

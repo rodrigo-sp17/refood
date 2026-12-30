@@ -7,12 +7,17 @@
 // show a frozen page pretending to work.
 //
 // Bumping CACHE is the kill switch - the next activate drops every older cache.
-const CACHE = "refood-static-v1"
+const CACHE = "refood-static-v2"
 
 // Only these prefixes are intercepted. Everything else - HTML, /live/websocket,
 // POSTs, /export/* - is left alone so LiveView behaves exactly as it would
 // without a worker.
 const CACHEABLE_PREFIXES = ["/assets/", "/images/"]
+
+// In development assets are served as plain /assets/app.css. Caching those would
+// show every CSS or JS change one page load late, so only the names fingerprinted
+// by phx.digest are cached, e.g. /assets/app-<md5>.css.
+const DIGESTED = /-[0-9a-f]{32}\.[^/]+$/
 
 self.addEventListener("install", () => {
     // Nothing to pre-cache: asset paths are fingerprinted by phx.digest and
@@ -37,6 +42,7 @@ self.addEventListener("fetch", event => {
     const url = new URL(request.url)
     if (url.origin !== self.location.origin) return
     if (!CACHEABLE_PREFIXES.some(prefix => url.pathname.startsWith(prefix))) return
+    if (url.pathname.startsWith("/assets/") && !DIGESTED.test(url.pathname)) return
 
     event.respondWith(staleWhileRevalidate(request))
 })

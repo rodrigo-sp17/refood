@@ -1,9 +1,10 @@
 defmodule Refood.Inventory.Products do
   @moduledoc """
-  Manages a product catalog.
+  Manages the product catalog, shared by every storage.
   """
   import Ecto.Query
 
+  alias Refood.Inventory.Item
   alias Refood.Inventory.Product
   alias Refood.Repo
 
@@ -13,27 +14,12 @@ defmodule Refood.Inventory.Products do
     |> Repo.insert()
   end
 
-  def list(params \\ %{}) do
-    Product
-    |> filter_name(params)
-    |> Repo.all()
-  end
-
-  defp filter_name(query, %{name: name}) do
-    name_query = "%#{name}%"
-
-    query
-    |> where([p], like(p.name, ^name_query))
-  end
-
-  defp filter_name(query, _), do: query
-
   def get!(product_id) do
     Repo.get!(Product, product_id)
   end
 
-  def change(product) do
-    Product.changeset(product, %{})
+  def change(product \\ %Product{}, attrs \\ %{}) do
+    Product.changeset(product, attrs)
   end
 
   def update(product, attrs) do
@@ -41,7 +27,24 @@ defmodule Refood.Inventory.Products do
     |> Repo.update()
   end
 
+  @doc """
+  How many of a product there are, across every storage.
+  """
+  def total_quantity(product) do
+    Repo.one(from i in Item, where: i.product_id == ^product.id, select: sum(i.quantity)) || 0
+  end
+
+  @doc """
+  Deletes a product. Refuses with an error changeset while any storage holds it.
+  """
   def delete(product) do
-    Repo.delete(product)
+    Repo.transaction(fn ->
+      Repo.delete_all(from i in Item, where: i.product_id == ^product.id and i.quantity == 0)
+
+      case product |> Product.delete_changeset() |> Repo.delete() do
+        {:ok, deleted} -> deleted
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
   end
 end

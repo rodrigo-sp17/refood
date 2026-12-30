@@ -14,7 +14,13 @@ defmodule Refood.Inventory.Storage do
   def changeset(schema \\ %__MODULE__{}, attrs) do
     schema
     |> cast(attrs, [:name])
-    |> cast_assoc(:items)
     |> validate_required(:name)
+    |> update_change(:name, &String.upcase/1)
+  end
+
+  def delete_changeset(storage) do
+    storage
+    |> change()
+    |> no_assoc_constraint(:items, message: "ainda tem produtos")
   end
 end

@@ -297,3 +297,7 @@ if Mix.env() == :dev do
   ]
   |> Enum.map(&HelpQueue.request_help/1)
 end
+
+if Mix.env() == :dev do
+  Code.eval_file("inventory.exs", Path.join(__DIR__, "seeds"))
+end

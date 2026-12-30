@@ -57,6 +57,13 @@ defmodule RefoodWeb.Router do
 
       live "/", FridgesLive
     end
+
+    scope "/inventories", RefoodWeb do
+      pipe_through :browser
+
+      live "/", InventoriesLive
+      live "/:storage_id", InventoryLive
+    end
   end
 
   scope "/export", RefoodWeb do
