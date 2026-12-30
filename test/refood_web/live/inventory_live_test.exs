@@ -186,4 +186,55 @@ defmodule RefoodWeb.InventoryLiveTest do
       refute has_element?(lv, "#item-#{item.product_id}")
     end
   end
+
+  describe "import" do
+    defp choose_file(conn, storage, content, name \\ "itens.csv") do
+      {:ok, lv, _html} = live(conn, ~p"/inventories/#{storage.id}")
+      lv |> element("#items-menu-dropdown a", "Importar CSV") |> render_click()
+
+      upload =
+        file_input(lv, "#import-items-form", :file, [
+          %{name: name, content: content, type: MIME.from_path(name)}
+        ])
+
+      {lv, upload}
+    end
+
+    defp import_file(conn, storage, content) do
+      {lv, upload} = choose_file(conn, storage, content)
+      render_upload(upload, "itens.csv")
+      lv |> form("#import-items-form") |> render_submit()
+      lv
+    end
+
+    @tag role: :manager
+    test "creates the items and shows what happened", %{conn: conn, storage: storage} do
+      lv = import_file(conn, storage, "nome,embalagem,peso\nMel,frasco,500G\nSal,pacote,muito\n")
+
+      assert has_element?(lv, "#import-result", "1 item criado")
+      assert has_element?(lv, "#import-errors", "Linha 3:")
+      assert has_element?(lv, "#items", "MEL FRASCO 500G")
+    end
+
+    @tag role: :manager
+    test "explains a file without the columns", %{conn: conn, storage: storage} do
+      lv = import_file(conn, storage, "nome\nMel\n")
+      assert has_element?(lv, "#import-items-form", "Faltam as colunas embalagem, peso")
+    end
+
+    @tag role: :manager
+    test "refuses other kinds of file", %{conn: conn, storage: storage} do
+      {lv, upload} = choose_file(conn, storage, "x", "itens.xlsx")
+      assert {:error, [[_ref, :not_accepted]]} = render_upload(upload, "itens.xlsx")
+      assert has_element?(lv, "button[form=import-items-form][disabled]")
+    end
+
+    test "is not available to shift users", %{conn: conn, storage: storage} do
+      {:ok, lv, _html} = live(conn, ~p"/inventories/#{storage.id}")
+      refute has_element?(lv, "#items-menu")
+
+      render_click(lv, "show-import-items")
+      refute has_element?(lv, "#import-items-form")
+    end
+  end
 end

@@ -3,13 +3,14 @@ defmodule RefoodWeb.InventoryLive do
   The stock of a single inventory location.
 
   Everyone can change quantities and create items. Only managers and admins can
-  edit or delete an item, which is shared by every location.
+  edit, delete or import items, which are shared by every location.
   """
   use RefoodWeb, :live_view
 
   alias Refood.Inventory.Product
   alias Refood.Inventory.Products
   alias Refood.Inventory.Storages
+  alias RefoodWeb.InventoryLive.ImportItems
   alias RefoodWeb.InventoryLive.ItemDetails
   alias RefoodWeb.InventoryLive.NewItem
 
@@ -39,6 +40,14 @@ defmodule RefoodWeb.InventoryLive do
       module={NewItem}
       id="new-item"
       name={if @empty?, do: @search, else: ""}
+      current_user={@current_user}
+      on_cancel={JS.push("hide-view")}
+    />
+
+    <.live_component
+      :if={@view_to_show == :import_items}
+      module={ImportItems}
+      id="import-items"
       current_user={@current_user}
       on_cancel={JS.push("hide-view")}
     />
@@ -88,12 +97,19 @@ defmodule RefoodWeb.InventoryLive do
       <:top_controls>
         <div class="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-4 bg-white p-4">
           <.table_search_input value={@search} on_change="on-filter" on_reset="on-reset-filter" />
-          <.switch
-            id="in-stock-filter"
-            checked={@in_stock}
-            label="Só com quantidade"
-            phx-click="toggle-in-stock"
-          />
+          <div class="flex items-center gap-4">
+            <.switch
+              id="in-stock-filter"
+              checked={@in_stock}
+              label="Só com quantidade"
+              phx-click="toggle-in-stock"
+            />
+            <div :if={@current_user.role in [:admin, :manager]} class="relative">
+              <.dropdown id="items-menu">
+                <:link on_click={JS.push("show-import-items")}>Importar CSV</:link>
+              </.dropdown>
+            </div>
+          </div>
         </div>
       </:top_controls>
       <:col :let={item} label="ID">{String.slice(item.id, 0, 8)}</:col>
@@ -152,6 +168,13 @@ defmodule RefoodWeb.InventoryLive do
   end
 
   @impl true
+  def handle_event("show-import-items", _params, socket) do
+    with {:ok, socket} <- authorize(socket, [:manager, :admin]) do
+      {:noreply, assign(socket, view_to_show: :import_items)}
+    end
+  end
+
+  @impl true
   def handle_event("show-item", %{"id" => id}, socket) do
     {:noreply, show_item(socket, id)}
   end
@@ -188,6 +211,9 @@ defmodule RefoodWeb.InventoryLive do
      |> assign(reload_on_close: true)
      |> show_item(product.id)}
   end
+
+  @impl true
+  def handle_info(:items_imported, socket), do: {:noreply, reload(socket)}
 
   @impl true
   def handle_info({:item_updated, product}, socket) do
